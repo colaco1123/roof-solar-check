@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en" data-tool="roof">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Will solar work on my roof?</title>
+<meta name="description" content="Draw your roof and what stands around it, watch the shadows move, and see the energy, savings and payback.">
+<link rel="stylesheet" href="shared/style.css">
+<link rel="icon" href="icon.svg">
+<style>
+  :root{--r1:#fde3d4;--r2:#f9b48f;--r3:#f47230;--r4:#b9470f}
+  @media (prefers-color-scheme:dark){:root{--r1:#4a2c1d;--r2:#8a451f;--r3:#e76624;--r4:#ffb38c}}
+  #plan{width:100%;touch-action:pan-y;user-select:none;background:var(--field);border:1px solid var(--line);border-radius:10px}
+  #plan text{font-size:var(--t)}
+  .roof{fill:var(--card);stroke:var(--ink);stroke-width:.09}
+  .thing{fill:var(--muted);fill-opacity:.55;stroke:var(--ink);stroke-width:.05;cursor:grab;touch-action:none}
+  .thing.on{stroke:var(--accent);stroke-width:.16}
+  .shade{fill:#0b1620;opacity:.26;pointer-events:none}
+  @media (prefers-color-scheme:dark){.shade{fill:#000;opacity:.5}}
+  .panel{stroke:var(--card);stroke-width:.04}
+  .legend{display:flex;flex-wrap:wrap;gap:.3rem 1rem;font-size:.92rem;color:var(--muted);margin:.6rem 0 1rem}
+  .legend i{display:inline-block;width:.9em;height:.9em;border-radius:3px;margin-right:.35rem;vertical-align:-.1em}
+  .bar{fill:var(--s2)}
+  .item{border-top:1px solid var(--line);padding:.9rem 0 0}
+  .item header{display:flex;justify-content:space-between;align-items:center;margin-bottom:.4rem}
+  .item .field{flex:1 1 5rem;margin-bottom:.8rem}.item label{font-size:.92rem}
+  .wide{display:grid;gap:0 1.5rem}@media(min-width:620px){.wide{grid-template-columns:1fr 1fr}}
+  h1{margin-top:2.6rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Will solar work on my roof?</h1>
+  <p class="lead">Set your roof size, add whatever stands above it, and see the shadows, the energy and the payback.</p>
+
+  <div class="cols">
+    <div>
+      <section class="card">
+        <h2>Your roof</h2>
+        <div class="field" id="place" data-label="Where is it?"></div>
+        <p class="small" id="sun-source" aria-live="polite"></p>
+        <fieldset><legend>Roof type</legend><div class="chips">
+          <label><input type="radio" name="type" value="flat" checked><span>Flat</span></label>
+          <label><input type="radio" name="type" value="sloped"><span>Sloped</span></label></div></fieldset>
+        <div class="row">
+          <div class="field"><label for="w">Width (m)</label><input id="w" type="number" min="2" max="30" step="0.5" inputmode="decimal"></div>
+          <div class="field"><label for="d">Depth (m)</label><input id="d" type="number" min="2" max="30" step="0.5" inputmode="decimal"></div>
+        </div>
+        <div class="field"><label for="facing" id="facing-label">Front edge faces</label><input id="facing" type="range" min="0" max="355" step="5"><output class="small" id="facing-out" for="facing"></output></div>
+        <div class="field"><label for="tilt" id="tilt-label">Panel tilt</label><input id="tilt" type="range" min="0" max="50"><output class="small" id="tilt-out" for="tilt"></output></div>
+      </section>
+      <section class="card">
+        <h2>What stands above the roof</h2>
+        <p class="small">Water tanks, stair rooms, trees and taller buildings nearby. Measure each height from your roof surface, not from the ground. Skip anything lower than the roof.</p>
+        <div class="chips" style="margin-bottom:1rem">
+          <button type="button" data-add="tank">Add tank</button><button type="button" data-add="building">Add building</button><button type="button" data-add="tree">Add tree</button>
+        </div>
+        <div id="things"></div>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2 id="verdict" aria-live="polite">Pick your place to get an answer</h2>
+        <p id="why">The drawing works straight away. Energy needs to know how much sun you get.</p>
+        <dl class="stats" id="stats" hidden></dl>
+        <svg id="plan" role="group" aria-label="Plan of the roof from above, north at the top"></svg>
+        <div class="legend" id="legend"></div>
+        <div class="wide">
+          <div class="field"><label for="day">Date</label><input id="day" type="range" min="0" max="364"><output class="small" id="day-out" for="day"></output></div>
+          <div class="field"><label for="hour">Time</label><input id="hour" type="range" min="4" max="21" step="0.25"><output class="small" id="hour-out" for="hour"></output></div>
+        </div>
+        <button type="button" id="play">Play the day</button>
+      </section>
+      <section class="card" id="energy" hidden>
+        <h2>Energy by month</h2>
+        <div id="bars"></div>
+        <details><summary>Show as a table</summary><div class="scroll" id="table"></div></details>
+      </section>
+      <section class="card" id="cash" hidden>
+        <h2>Money</h2>
+        <p class="small" id="cash-note"></p>
+        <div class="field"><label for="count">Panels to install</label><input id="count" type="range" min="1"><output class="small" id="count-out" for="count"></output></div>
+        <div class="wide">
+          <div class="field"><label for="use">Units you use each month (kWh)</label><input id="use" type="number" min="0" step="10" inputmode="decimal"></div>
+          <div class="field"><label for="tariff">Price you pay per unit</label><input id="tariff" type="number" min="0" step="0.01" inputmode="decimal"></div>
+          <div class="field"><label for="exportRate">Price paid to you for extra units</label><input id="exportRate" type="number" min="0" step="0.01" inputmode="decimal"></div>
+          <div class="field"><label for="costPerKw">Installed cost per kW</label><input id="costPerKw" type="number" min="0" step="100" inputmode="decimal"></div>
+          <div class="field"><label for="subsidy">Subsidy, total</label><input id="subsidy" type="number" min="0" step="100" inputmode="decimal"></div>
+          <div class="field"><label for="watts">Size of one panel (W)</label><input id="watts" type="number" min="100" max="800" step="5" inputmode="numeric"></div>
+        </div>
+        <dl class="stats" id="money"></dl>
+      </section>
+    </div>
+  </div>
+
+  <details class="card"><summary>How it works, and what it leaves out</summary>
+    <p>Panels are 2.28 by 1.13 m and are fitted automatically, keeping 0.4 m from the roof edge. On a flat roof, rows are spaced so they stay out of each other's shade around midday on the shortest day. For a typical day in every month, the page follows the Sun in half hour steps and checks five points on every panel against each object and the panels around it. Shade costs a panel about twice the area it covers, because its cells are wired in chains.</p>
+    <p>Sunshine is a long term monthly average from <a href="https://power.larc.nasa.gov">NASA POWER</a>, covering an area tens of kilometres wide. To fetch it, your place is rounded to half a degree and sent to NASA. Your drawing never leaves this device. After that, 22% is taken off for heat, dust, wiring and the inverter.</p>
+    <p>Trees are treated as solid. Hills, haze from traffic and future buildings are not included. Savings assume the price of a unit stays the same and that extra units are credited every year. Treat the result as a good first estimate and get a site visit before paying for anything.</p>
+  </details>
+</div>
+<footer><div class="wrap">Free and open source. No account, no tracking. <a href="https://github.com/colaco1123/roof-solar-check">Source code</a></div></footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>
