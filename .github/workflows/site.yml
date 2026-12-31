@@ -19,9 +19,38 @@ jobs:
           node-version: 22
       - run: npm test
 
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install wasm-ld
+        run: |
+          if ! command -v clang++-18 >/dev/null || [ ! -x /usr/lib/llvm-18/bin/wasm-ld ]; then
+            sudo apt-get update && sudo apt-get install -y clang-18 lld-18
+          fi
+          clang++-18 --version
+      - name: Build and run the native tests
+        run: |
+          cmake -S native -B build -DCMAKE_CXX_COMPILER=clang++-18
+          cmake --build build -j
+          ctest --test-dir build --output-on-failure
+      - name: Rebuild shade.wasm
+        run: CXX=clang++-18 native/build-wasm.sh "$RUNNER_TEMP/shade.wasm"
+      - name: Parity tests against the rebuilt module
+        run: SHADE_WASM="$RUNNER_TEMP/shade.wasm" npm test
+      - name: Committed shade.wasm matches the sources
+        run: |
+          if ! cmp shade.wasm "$RUNNER_TEMP/shade.wasm"; then
+            echo "::error file=shade.wasm::shade.wasm is out of date. Run native/build-wasm.sh with clang 18 and commit the result."
+            exit 1
+          fi
+
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: test
+    needs: [test, native]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -40,7 +69,7 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v5
       - name: Collect the site
-        run: mkdir _site && cp -r index.html app.js engine.js icon.svg shared _site/
+        run: mkdir _site && cp -r index.html app.js engine.js shade.js shade.wasm icon.svg shared _site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

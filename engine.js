@@ -38,7 +38,7 @@ export function shadow(o, sun) {
   const len = Math.min(200, o.h / Math.tan(sun.alt)), f = footprint(o);
   return hull([...f, ...f.map(([x, y]) => [x - len * Math.sin(sun.az), y - len * Math.cos(sun.az)])]);
 }
-function overlap(a, b) { // separating axis test for convex outlines
+export function overlap(a, b) { // separating axis test for convex outlines
   for (const poly of [a, b]) for (let i = 0; i < poly.length; i++) {
     const [p, q] = [poly[i], poly[(i + 1) % poly.length]], n = [q[1] - p[1], p[0] - q[0]];
     const range = (s) => { const v = s.map((c) => c[0] * n[0] + c[1] * n[1]); return [Math.min(...v), Math.max(...v)]; };
@@ -177,7 +177,15 @@ export function typicalDay(lat, month, ghi) {
  * ghi: twelve daily averages, kWh per square metre on the flat. Returns kWh per month.
  * watts: size of one panel. ratio: share left after heat, dirt, wiring and the inverter.
  */
-export function simulate({ lat, panels, objects, ghi, watts = 540, ratio = 0.78 }) {
+export function simulate(input) {
+  if (kernel) {
+    try { return simulateNative(kernel, input); } catch (e) { console.warn('Shading falls back to JavaScript:', e); kernel = null; }
+  }
+  return simulateJS(input);
+}
+
+/** The reference model in plain JavaScript. shade.wasm has to agree with it. */
+export function simulateJS({ lat, panels, objects, ghi, watts = 540, ratio = 0.78 }) {
   const out = panels.map(() => ({ months: Array(12).fill(0), open: 0 })), days = ghi.map((g, m) => typicalDay(lat, m, g));
   panels.forEach((p, i) => {
     const near = panels.filter((q) => q !== p && Math.hypot(q.x - p.x, q.y - p.y) < 9), sky = skyShare(p, objects);
@@ -193,6 +201,68 @@ export function simulate({ lat, panels, objects, ghi, watts = 540, ratio = 0.78 
   });
   return out.map((o) => ({ ...o, year: o.months.reduce((a, b) => a + b, 0) }));
 }
+
+// ---- the WebAssembly build -----------------------------------------------------
+// native/ holds a C++ port of simulateJS and the tests it calls. shade.js loads it and
+// useNative() switches simulate() over once it agrees with the reference on a test roof.
+let kernel = null;
+export const TOLERANCE = 1e-9; // largest relative difference in any month accepted from shade.wasm
+
+let skyRays = null;
+/** The sky samples skyShare walks through, packed as dir, |dir.xy|, cos(elevation). */
+function packSky() {
+  if (skyRays) return skyRays;
+  const list = [];
+  for (let e = 5; e < 90; e += 10) for (let a = 0; a < 360; a += 15) {
+    const dir = direction(e * D, a * D);
+    list.push(...dir, Math.hypot(dir[0], dir[1]), Math.cos(e * D));
+  }
+  return (skyRays = Float64Array.from(list));
+}
+export function packObstacle(o, into = new Float64Array(8), at = 0) {
+  const f = (o.facing ?? 180) * D;
+  into.set([o.kind === 'tree' ? 1 : 0, o.x, o.y, o.w, o.kind === 'tree' ? 0 : (o.d ?? NaN), o.h, Math.sin(f), Math.cos(f)], at);
+  return into;
+}
+/** Flat arrays in the layouts native/src/shade.h describes. */
+export function packRoof({ lat, panels, objects, ghi, watts = 540, ratio = 0.78 }) {
+  const p = new Float64Array(panels.length * 14), o = new Float64Array(objects.length * 8), steps = [];
+  panels.forEach((q, i) => p.set([q.x, q.y, q.z, q.w, q.len, ...q.u, ...q.v, ...q.normal], i * 14));
+  objects.forEach((q, i) => packObstacle(q, o, i * 8));
+  ghi.forEach((g, m) => {
+    const scale = DAYS[m] * (watts / 1000) * ratio;
+    for (const s of typicalDay(lat, m, g)) steps.push(m, ...s.dir, Math.hypot(s.dir[0], s.dir[1]), s.beam, s.diffuse, s.g, scale);
+  });
+  return { panels: p, obstacles: o, steps: Float64Array.from(steps), sky: packSky() };
+}
+function simulateNative(k, input) {
+  const r = packRoof(input), out = k.simulate(r.panels, r.obstacles, r.steps, r.sky);
+  return input.panels.map((_, i) => {
+    const months = Array.from(out.subarray(i * 13, i * 13 + 12));
+    return { months, open: out[i * 13 + 12], year: months.reduce((a, b) => a + b, 0) };
+  });
+}
+/** Largest relative difference between two simulate() results, months and totals. */
+export function difference(a, b) {
+  let worst = a.length === b.length ? 0 : Infinity;
+  const rel = (x, y) => (x === y ? 0 : Math.abs(x - y) / Math.max(Math.abs(x), Math.abs(y)));
+  a.forEach((p, i) => { for (let m = 0; m < 12; m++) worst = Math.max(worst, rel(p.months[m], b[i]?.months[m])); worst = Math.max(worst, rel(p.open, b[i]?.open)); });
+  return Number.isNaN(worst) ? Infinity : worst;
+}
+
+/** Hands simulate() a kernel from shade.js, after checking it on a small shaded roof. Pass null to go back. */
+export function useNative(k) {
+  kernel = null;
+  if (!k) return false;
+  try {
+    const objects = [{ kind: 'box', x: 1, y: -2.5, w: 1.5, d: 1, h: 2, facing: 160 }, { kind: 'tree', x: -2, y: -4, w: 2, h: 4 }];
+    const input = { lat: 18.5, panels: layout({ type: 'sloped', w: 5, d: 3, facing: 180, tilt: 20 }, [], 18.5).panels, objects, ghi: Array(12).fill(5) };
+    if (difference(simulateNative(k, input), simulateJS(input)) > TOLERANCE) throw new Error('shade.wasm disagrees with the JavaScript model');
+    kernel = k;
+  } catch (e) { console.warn('Shading stays in JavaScript:', e); }
+  return kernel !== null;
+}
+export const nativeActive = () => kernel !== null;
 
 // ---- money -----------------------------------------------------------------
 /** PM Surya Ghar support for homes: 30,000 per kW for the first 2 kW, 18,000 for the third. */

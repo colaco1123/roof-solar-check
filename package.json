@@ -5,6 +5,8 @@
   "license": "MIT",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "start": "python3 -m http.server 8080"
+    "start": "python3 -m http.server 8080",
+    "build:wasm": "sh native/build-wasm.sh",
+    "bench": "node bench/simulate.mjs"
   }
 }
