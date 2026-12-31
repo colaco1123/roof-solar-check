@@ -1,7 +1,7 @@
 import { $, $$, h, s, hint, store, chosen, choose } from './shared/ui.js';
 import { placePicker, zonedToDate } from './shared/places.js';
 import { sunPosition } from './shared/sun.js';
-import { layout, simulate, shadow, footprint, corners, roughSunshine, suryaGhar, money, MONTHS } from './engine.js';
+import { layout, simulate, shadow, footprint, corners, roughSunshine, suryaGhar, money, MONTHS, useNative, nativeActive } from './engine.js';
 
 const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 const START = {
@@ -56,16 +56,32 @@ async function setPlace(p) {
 }
 
 // ---- working it out ------------------------------------------------------------
-let timer;
+// The shading model runs as WebAssembly (shade.wasm, built from native/) when it loads,
+// and in JavaScript otherwise. Add ?engine=js to the address to force JavaScript.
+if (!/[?&]engine=js\b/.test(location.search)) {
+  import('./shade.js')
+    .then(({ loadShade }) => loadShade(new URL('./shade.wasm', import.meta.url)))
+    .then((k) => { if (useNative(k) && ghi) refresh(); })
+    .catch((e) => console.warn('Shading runs in JavaScript:', e.message));
+}
+let timer, took = Infinity;
+// While something is dragged, keep the numbers live if the model is quick enough.
+const live = () => nativeActive() && ghi && took < 50;
 function refresh(slow = true) {
   plan = layout(state.roof, state.things.filter((t) => t.h > 0), lat());
   yields = null;
-  drawPlan(); save();
   clearTimeout(timer);
+  save();
+  if (!slow && live()) return work();
+  drawPlan();
   if (slow) timer = setTimeout(work, 120);
 }
 function work() {
-  if (ghi && plan.panels.length) yields = simulate({ lat: lat(), panels: plan.panels, objects: state.things.filter((t) => t.h > 0), ghi, watts: state.watts || 540 });
+  const start = performance.now();
+  if (ghi && plan.panels.length) {
+    yields = simulate({ lat: lat(), panels: plan.panels, objects: state.things.filter((t) => t.h > 0), ghi, watts: state.watts || 540 });
+    took = performance.now() - start;
+  }
   drawPlan(); answer();
 }
 /** The best panels first, so asking for fewer drops the shaded ones. */
